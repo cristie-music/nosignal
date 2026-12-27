@@ -713,7 +713,7 @@ window.MetroStation = (function () {
       roll.appendChild(head);
       roll.appendChild(document.createTextNode(text.trim()));
       const h = roll.offsetHeight + window.innerHeight;
-      const duration = Math.max(20000, h * 28);          // ~36 пикс/с — спокойная прокрутка
+      const duration = Math.max(40000, h * 56);          // ~18 пикс/с — спокойная прокрутка
       creditsAnim = roll.animate([{ transform: 'translate(-50%, 0)' }, { transform: `translate(-50%, ${-h}px)` }],
         { duration, easing: 'linear', fill: 'forwards' });
       creditsAnim.onfinish = finishCredits;
