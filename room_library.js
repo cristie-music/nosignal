@@ -3172,7 +3172,7 @@ window.RoomLibrary = (function () {
 
     // 5. Обложки com1 и com2
     const cover1Mat = new THREE.MeshBasicMaterial({ map: createComicCoverFallback('com1'), toneMapped: false, side: THREE.DoubleSide });
-    texLoader.load('com1.png', (t) => {
+    texLoader.load('com11.png', (t) => {
       if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace;
       else t.encoding = THREE.sRGBEncoding;
       cover1Mat.map = t;
