@@ -1,0 +1,42 @@
+{
+ "size": 201793536,
+ "md5": "8409aed4e23b38dadeb8e657c75d1ab5",
+ "parts": [
+  {
+   "file": "WIN95.img.part01.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN95.img.part02.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN95.img.part03.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN95.img.part04.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN95.img.part05.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN95.img.part06.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN95.img.part07.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN95.img.part08.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN95.img.part09.bin",
+   "size": 466944
+  }
+ ]
+}

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PL Studio</title>
+  <!-- PL Studio — DAW для ноутбука в «Плюшевом АДу». Идея (паттерны, Channel Rack, Playlist) и сэмплы ударных —
+       из проекта Web-App-DAW (Jacoby Johnson, MIT, см. LICENSE-Web-App-DAW.txt); код переписан с нуля на Web Audio API. -->
+  <link rel="stylesheet" href="daw.css">
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="logo"><div class="fruit"></div>PL STUDIO <small>21</small></div>
+    <div id="menubar"></div>
+    <div class="group">
+      <div class="patsong"><button id="btn-pat" class="on" title="Режим паттерна [L]">PAT</button><button id="btn-song" title="Режим песни [L]">SONG</button></div>
+      <button class="tbtn" id="btn-play" title="Играть / стоп [Пробел]">&#9654;</button>
+      <button class="tbtn" id="btn-stop" title="Стоп">&#9632;</button>
+      <button class="tbtn" id="btn-rec" title="Запись: включи и играй на клавиатуре компьютера во время воспроизведения">&#9679;</button>
+      <button class="tbtn" id="btn-metro" title="Метроном">&#9835;</button>
+    </div>
+    <div class="lcd" id="tempo-lcd" title="Темп: тяните вверх/вниз или крутите колесо, двойной клик — ввести"><small>TEMPO</small><span id="tempo-val">130.000</span></div>
+    <div class="lcd" id="time-lcd"><small>BAR : STEP</small><span id="time-val">1:01</span></div>
+    <canvas id="scope" width="110" height="30" title="Осциллограф мастера"></canvas>
+    <div class="group">
+      <button class="tbtn" id="pat-prev" title="Предыдущий паттерн">&#9664;</button>
+      <div id="pat-name" title="Клик — список паттернов, двойной — переименовать"><span class="sw"></span><span id="pat-label">Pattern 1</span></div>
+      <button class="tbtn" id="pat-next" title="Следующий паттерн (создаёт новый)">&#9654;</button>
+    </div>
+    <div class="group winbtns">
+      <button class="tbtn" data-win="playlist" title="Playlist [F5]">&#9638;</button>
+      <button class="tbtn" data-win="rack" title="Channel rack [F6]">&#9783;</button>
+      <button class="tbtn" data-win="piano" title="Piano roll [F7]">&#127929;</button>
+      <button class="tbtn" data-win="mixer" title="Mixer [F9]">&#9776;</button>
+      <button class="tbtn" id="btn-browser" title="Browser [F8]">&#128193;</button>
+    </div>
+    <div id="hint-bar"></div>
+    <div class="spacer"></div>
+    <div class="group" title="Громкость мастера"><span style="color:#8b969c;font-size:10px">MASTER</span><div class="knob big" id="master-knob"></div></div>
+  </div>
+  <div id="main">
+    <div id="browser">
+      <h3>BROWSER</h3>
+      <div class="list" id="browser-list"></div>
+    </div>
+    <div id="workspace"><div class="wm">PL STUDIO</div></div>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="modal"><div class="box"><h2 id="modal-title"></h2><div class="c" id="modal-body"></div><div class="btns" id="modal-btns"></div></div></div>
+<input type="file" id="file-input" accept=".plst,.json" style="display:none">
+<script src="daw.js"></script>
+</body>
+</html>

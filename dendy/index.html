@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Dendy — NES эмулятор</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #050505; color: #f2f2f2; font-family: 'Courier New', monospace; user-select: none;
+    }
+    #wrap { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; }
+    #screen {
+      height: 100%; max-width: 100%; aspect-ratio: 256 / 240;
+      image-rendering: pixelated; image-rendering: crisp-edges; background: #000; display: block;
+    }
+    #crt {
+      position: absolute; inset: 0; pointer-events: none;
+      background: repeating-linear-gradient(0deg, rgba(0,0,0,0.18) 0px, rgba(0,0,0,0.18) 1px, transparent 1px, transparent 3px);
+      box-shadow: inset 0 0 80px rgba(0,0,0,0.85);
+    }
+    #menu {
+      position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: radial-gradient(circle at center, #1d1030 0%, #050208 100%);
+    }
+    #logo { font: bold 46px 'Arial Black', Impact, sans-serif; letter-spacing: 4px; color: #ffcf2b;
+      text-shadow: 3px 3px 0 #c4161c, 6px 6px 0 #000; font-style: italic; }
+    #sub { color: #ff8fb8; font-size: 13px; letter-spacing: 3px; margin: 6px 0 18px; }
+    #list { width: 520px; max-width: 92%; max-height: 62%; overflow-y: auto; border: 3px solid #ffcf2b;
+      background: rgba(0,0,0,0.6); padding: 6px 0; }
+    .game { padding: 7px 18px; font-size: 16px; cursor: pointer; color: #ddd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .game.sel { background: #c4161c; color: #fff; }
+    .game.sel::before { content: '▶ '; color: #ffcf2b; }
+    #msg { margin-top: 12px; min-height: 18px; color: #ffb3b3; font-size: 13px; text-align: center; max-width: 90%; }
+    #help { margin-top: 10px; color: #8f8f8f; font-size: 12px; text-align: center; line-height: 1.6; }
+  </style>
+  <script src="jsnes.min.js"></script>
+</head>
+<body>
+  <div id="wrap"><canvas id="screen" width="256" height="240"></canvas></div>
+  <div id="crt"></div>
+  <div id="menu">
+    <div id="logo">DENDY</div>
+    <div id="sub">ВЫБЕРИТЕ КАРТРИДЖ</div>
+    <div id="list"></div>
+    <div id="msg"></div>
+    <div id="help">↑ ↓ — выбор картриджа &nbsp;·&nbsp; ENTER — вставить и играть<br>
+      В игре: стрелки — крестовина · X — A · Z — B · ENTER — Start · SHIFT — Select · BACKSPACE — к выбору игры</div>
+  </div>
+
+  <script>
+  (function () {
+    const W = 256, H = 240;
+    const canvas = document.getElementById('screen');
+    const ctx = canvas.getContext('2d');
+    const imageData = ctx.createImageData(W, H);
+    const buf32 = new Uint32Array(imageData.data.buffer);
+    const menuEl = document.getElementById('menu');
+    const listEl = document.getElementById('list');
+    const msgEl = document.getElementById('msg');
+
+    let games = [];
+    let selected = 0;
+    let running = false;   // игра загружена и эмулируется
+    let paused = false;    // пауза снаружи (игрок встал из-за телевизора)
+    let inMenu = true;
+
+    // --- Звук: кольцевой буфер + ScriptProcessor ---
+    const AUDIO_BUF = 8192;
+    const audioL = new Float32Array(AUDIO_BUF), audioR = new Float32Array(AUDIO_BUF);
+    let wPos = 0, rPos = 0;
+    let audioCtx = null, audioNode = null;
+
+    function ensureAudio() {
+      if (audioCtx) {
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      audioNode = audioCtx.createScriptProcessor(1024, 0, 2);
+      audioNode.onaudioprocess = (e) => {
+        const outL = e.outputBuffer.getChannelData(0), outR = e.outputBuffer.getChannelData(1);
+        for (let i = 0; i < outL.length; i++) {
+          if (rPos !== wPos && running && !paused && !inMenu) {
+            outL[i] = audioL[rPos]; outR[i] = audioR[rPos];
+            rPos = (rPos + 1) % AUDIO_BUF;
+          } else {
+            outL[i] = 0; outR[i] = 0;
+          }
+        }
+      };
+      audioNode.connect(audioCtx.destination);
+    }
+
+    function makeNes() {
+      return new jsnes.NES({
+        sampleRate: audioCtx ? audioCtx.sampleRate : 44100,
+        onFrame(fb) {
+          for (let i = 0; i < W * H; i++) buf32[i] = 0xFF000000 | fb[i];
+        },
+        onAudioSample(l, r) {
+          audioL[wPos] = l; audioR[wPos] = r;
+          wPos = (wPos + 1) % AUDIO_BUF;
+          if (wPos === rPos) rPos = (rPos + 1) % AUDIO_BUF; // переполнение — выбрасываем старое
+        }
+      });
+    }
+    let nes = null;
+
+    // --- Главный цикл: 60 кадров NES в секунду независимо от частоты монитора ---
+    let last = 0, acc = 0;
+    const FRAME_MS = 1000 / 60;
+    function loop(t) {
+      requestAnimationFrame(loop);
+      if (!running || paused || inMenu) { last = t; return; }
+      pollGamepad();
+      acc += Math.min(t - last, 100);
+      last = t;
+      let n = 0;
+      while (acc >= FRAME_MS && n < 3) {
+        try { nes.frame(); } catch (err) { showError('Ошибка эмуляции: ' + err.message); return; }
+        acc -= FRAME_MS; n++;
+      }
+      if (n) ctx.putImageData(imageData, 0, 0);
+    }
+    requestAnimationFrame(loop);
+
+    // --- Управление ---
+    const B = jsnes.Controller;
+    const KEYMAP = {
+      ArrowUp: B.BUTTON_UP, ArrowDown: B.BUTTON_DOWN, ArrowLeft: B.BUTTON_LEFT, ArrowRight: B.BUTTON_RIGHT,
+      KeyX: B.BUTTON_A, KeyZ: B.BUTTON_B, Enter: B.BUTTON_START, NumpadEnter: B.BUTTON_START,
+      ShiftLeft: B.BUTTON_SELECT, ShiftRight: B.BUTTON_SELECT
+    };
+
+    document.addEventListener('keydown', (e) => {
+      if (inMenu) {
+        if (e.code === 'ArrowDown') { selected = Math.min(games.length - 1, selected + 1); updateSelection(true); e.preventDefault(); }
+        else if (e.code === 'ArrowUp') { selected = Math.max(0, selected - 1); updateSelection(true); e.preventDefault(); }
+        else if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'KeyX') && games.length) { e.preventDefault(); startGame(selected); }
+        return;
+      }
+      if (e.code === 'Backspace') { e.preventDefault(); showMenu(); return; }
+      const btn = KEYMAP[e.code];
+      if (btn !== undefined && nes) { nes.buttonDown(1, btn); e.preventDefault(); }
+    });
+    document.addEventListener('keyup', (e) => {
+      const btn = KEYMAP[e.code];
+      if (btn !== undefined && nes) nes.buttonUp(1, btn);
+    });
+
+    // Геймпад (стандартная раскладка)
+    const padState = {};
+    function setPad(btn, down) {
+      if (padState[btn] === down) return;
+      padState[btn] = down;
+      if (down) nes.buttonDown(1, btn); else nes.buttonUp(1, btn);
+    }
+    function pollGamepad() {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const gp = pads && pads[0];
+      if (!gp || !nes) return;
+      const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
+      const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
+      setPad(B.BUTTON_A, b(1) || b(3));
+      setPad(B.BUTTON_B, b(0) || b(2));
+      setPad(B.BUTTON_SELECT, b(8));
+      setPad(B.BUTTON_START, b(9));
+      setPad(B.BUTTON_UP, b(12) || ay < -0.5);
+      setPad(B.BUTTON_DOWN, b(13) || ay > 0.5);
+      setPad(B.BUTTON_LEFT, b(14) || ax < -0.5);
+      setPad(B.BUTTON_RIGHT, b(15) || ax > 0.5);
+    }
+
+    // --- Список картриджей из папки ../nes ---
+    function prettyName(file) {
+      return decodeURIComponent(file).replace(/\.nes$/i, '').replace(/_/g, ' ').replace(/\s*\((U|E|J|UE)\)\s*/gi, ' ').trim();
+    }
+
+    async function loadGameList() {
+      let files = [];
+      try {
+        const res = await fetch('../nes/');
+        if (res.ok) {
+          const html = await res.text();
+          const re = /href="([^"?#]+\.nes)"/gi;
+          let m;
+          while ((m = re.exec(html))) files.push(m[1].split('/').pop());
+        }
+      } catch (e) {}
+      if (!files.length) {
+        try {
+          const res = await fetch('../nes/games.json');
+          if (res.ok) files = await res.json();
+        } catch (e) {}
+      }
+      files = [...new Set(files)].sort((a, b) => prettyName(a).localeCompare(prettyName(b)));
+      games = files.map((f) => ({ file: f, name: prettyName(f) }));
+      if (!games.length) msgEl.textContent = 'В папке nes не найдено ни одного картриджа (*.nes).';
+      renderList();
+    }
+
+    function renderList() {
+      listEl.innerHTML = '';
+      games.forEach((g, i) => {
+        const d = document.createElement('div');
+        d.className = 'game' + (i === selected ? ' sel' : '');
+        d.textContent = g.name;
+        d.addEventListener('mouseenter', () => { selected = i; updateSelection(false); });
+        d.addEventListener('click', () => startGame(i));
+        listEl.appendChild(d);
+      });
+      updateSelection(true);
+    }
+
+    // Только подсветка — без пересоздания элементов (иначе клик мышью теряется)
+    function updateSelection(scroll) {
+      [...listEl.children].forEach((el, i) => el.classList.toggle('sel', i === selected));
+      const sel = listEl.children[selected];
+      if (scroll && sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
+    }
+
+    function showError(text) {
+      running = false;
+      showMenu();
+      msgEl.textContent = text;
+    }
+
+    async function startGame(i) {
+      const g = games[i];
+      if (!g) return;
+      ensureAudio();
+      msgEl.textContent = 'Вставляю картридж «' + g.name + '»...';
+      try {
+        const res = await fetch('../nes/' + g.file);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        let bin = '';
+        for (let p = 0; p < bytes.length; p += 8192) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(p, p + 8192));
+        }
+        const fresh = makeNes();
+        fresh.loadROM(bin);
+        nes = fresh;
+      } catch (err) {
+        const unsupported = /mapper not supported/i.test(err.message);
+        msgEl.textContent = unsupported
+          ? 'Картридж «' + g.name + '» не поддерживается эмулятором (' + err.message.replace(/.*JSNES:\s*/i, 'маппер ') + ').'
+          : 'Не удалось загрузить «' + g.name + '»: ' + err.message;
+        return;
+      }
+      wPos = rPos = 0;
+      buf32.fill(0xFF000000);
+      ctx.putImageData(imageData, 0, 0);
+      running = true;
+      paused = false;
+      inMenu = false;
+      menuEl.style.display = 'none';
+      msgEl.textContent = '';
+      canvas.focus();
+    }
+
+    function showMenu() {
+      inMenu = true;
+      menuEl.style.display = 'flex';
+      renderList();
+    }
+
+    // API для игры (комната [17]): пауза, когда игрок отходит от телевизора
+    window.dendy = {
+      pause() { paused = true; if (audioCtx && audioCtx.state === 'running') audioCtx.suspend().catch(() => {}); },
+      resume() { paused = false; last = performance.now(); acc = 0; if (audioCtx) audioCtx.resume().catch(() => {}); },
+      showMenu,
+      isRunning() { return running && !paused && !inMenu; },
+      isInMenu() { return inMenu; },
+      canvas
+    };
+
+    canvas.tabIndex = 0;
+    loadGameList();
+  })();
+  </script>
+</body>
+</html>

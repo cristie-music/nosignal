@@ -1,0 +1,82 @@
+{
+ "size": 470163456,
+ "md5": "5684a6cbbcd8f86af0a9f7207762f3e7",
+ "parts": [
+  {
+   "file": "WIN952.img.part01.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part02.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part03.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part04.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part05.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part06.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part07.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part08.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part09.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part10.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part11.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part12.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part13.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part14.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part15.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part16.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part17.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part18.bin",
+   "size": 25165824
+  },
+  {
+   "file": "WIN952.img.part19.bin",
+   "size": 17178624
+  }
+ ]
+}

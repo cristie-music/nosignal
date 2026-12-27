@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <!-- На iPhone полноэкранный режим браузера недоступен — игру можно «Добавить на экран Домой», тогда она открывается без панелей -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#000000">
+  <title>CRISTIE Игра - Сигнала нет</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #000;
+      font-family: 'Courier New', Courier, monospace;
+      color: #bbb; user-select: none;
+    }
+
+    #canvas-container { width: 100%; height: 100%; position: absolute; top: 0; left: 0; }
+
+    #vignette-overlay {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 5;
+      background: radial-gradient(circle at center, transparent 40%, rgba(0, 0, 0, 0.88) 100%);
+    }
+
+    #scanlines {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 6;
+      background: repeating-linear-gradient(
+        0deg, rgba(0, 0, 0, 0.15) 0px, rgba(0, 0, 0, 0.15) 1px,
+        transparent 1px, transparent 3px
+      );
+      opacity: 0.7;
+    }
+
+    #hud {
+      position: absolute; bottom: 25px; left: 25px; z-index: 10;
+      font-size: 13px; letter-spacing: 2px; text-transform: uppercase;
+      background: rgba(8, 8, 12, 0.85); border-left: 2px solid #a32a2a;
+      padding: 7px 14px; color: #aaa;
+    }
+    #hud span { margin-right: 12px; }
+    #flashlight-status { color: #ffd166; }
+    #map-hint { color: #5bc0be; font-weight: bold; }
+
+    #crosshair {
+      position: absolute; top: 50%; left: 50%; width: 4px; height: 4px;
+      background: rgba(255, 255, 255, 0.45); border-radius: 50%;
+      transform: translate(-50%, -50%); pointer-events: none; z-index: 10;
+      transition: all 0.2s ease;
+    }
+
+    /* ПОДСКАЗКА ВЗАИМОДЕЙСТВИЯ ПО ЦЕНТРУ */
+    #interact-prompt {
+      display: none;
+      position: absolute;
+      top: 55%;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(12, 14, 20, 0.9);
+      border: 1px solid #ffcc66;
+      box-shadow: 0 0 15px rgba(255, 204, 102, 0.35);
+      color: #ffea9f;
+      padding: 8px 18px;
+      font-size: 13px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      pointer-events: none;
+      z-index: 15;
+    }
+
+    /* ОКНО ЧТЕНИЯ ЗАПИСКИ / ПИСЬМА */
+    #item-modal {
+      display: none;
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(3, 4, 7, 0.88);
+      z-index: 40;
+      justify-content: center;
+      align-items: center;
+      backdrop-filter: blur(5px);
+    }
+
+    #letter-paper {
+      width: 520px;
+      max-width: 90%;
+      background: #dfcfb2;
+      color: #241914;
+      padding: 45px 50px 35px;
+      box-shadow: 0 0 50px rgba(0, 0, 0, 0.95), inset 0 0 40px rgba(110, 80, 50, 0.35);
+      border: 1px solid #8f7754;
+      position: relative;
+      font-family: 'Georgia', serif;
+      transform: rotate(-0.5deg);
+    }
+
+    #letter-paper::after {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      box-shadow: inset 0 0 25px rgba(60, 35, 20, 0.4);
+      pointer-events: none;
+    }
+
+    #item-modal-title {
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      color: #6a4a35;
+      border-bottom: 1px solid #b59f80;
+      padding-bottom: 8px;
+      margin-bottom: 25px;
+      font-family: monospace;
+    }
+
+    #item-modal-text {
+      font-size: 19px;
+      line-height: 1.8;
+      font-style: italic;
+      color: #1a120d;
+      margin-bottom: 35px;
+      text-shadow: 0 0 1px rgba(0, 0, 0, 0.2);
+    }
+
+    #item-modal-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-top: 1px solid #b59f80;
+      padding-top: 15px;
+    }
+
+    #item-close-btn {
+      background: #2b1f18;
+      border: 1px solid #4a362a;
+      color: #dfcfb2;
+      font-family: monospace;
+      font-size: 12px;
+      padding: 6px 16px;
+      cursor: pointer;
+      letter-spacing: 1px;
+    }
+    #item-close-btn:hover {
+      background: #7a1f26;
+      color: #fff;
+    }
+
+    /* Модалка карты [M] */
+    #map-modal {
+      display: none;
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(2, 3, 6, 0.88);
+      z-index: 30;
+      justify-content: center;
+      align-items: center;
+      backdrop-filter: blur(4px);
+    }
+    #map-container {
+      background: #090b10; border: 2px solid #2a3342;
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.95), 0 0 15px rgba(91, 192, 190, 0.2);
+      padding: 18px 22px 24px; display: flex; flex-direction: column; align-items: center;
+    }
+    #map-header {
+      width: 100%; display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 12px; border-bottom: 1px solid #1f2733; padding-bottom: 8px;
+    }
+    #map-title { color: #e0e0e0; font-size: 14px; letter-spacing: 3px; font-weight: bold; }
+    #map-close-btn {
+      background: #141720; border: 1px solid #444; color: #999;
+      font-family: inherit; font-size: 11px; padding: 4px 10px; cursor: pointer;
+    }
+    #map-close-btn:hover { background: #8b1e1e; color: #fff; }
+    /* холст рисуется в 2x (main.js), на экране — 620px или меньше, если окно ниже */
+    #mapCanvas { background: #0d0f15; border: 1px solid #1c222d; width: min(620px, calc(100vh - 110px), calc(100vw - 60px)); height: auto; }
+
+    #blocker {
+      position: absolute; width: 100%; height: 100%;
+      background: rgba(2, 2, 4, 0.88); display: flex;
+      justify-content: center; align-items: center;
+      z-index: 20; cursor: pointer;
+    }
+    #instructions {
+      border: 1px solid #2d2f38; background: rgba(10, 10, 15, 0.95);
+      padding: 30px 45px; text-align: center;
+      box-shadow: 0 0 35px rgba(0, 0, 0, 0.9);
+    }
+    #instructions h1 { margin: 0 0 15px 0; font-size: 18px; color: #d13636; letter-spacing: 3px; }
+    #instructions p { font-size: 13px; line-height: 1.6; margin: 6px 0; color: #8e909a; }
+
+    /* ЭКРАН ЗАГРУЗКИ И МЕНЮ */
+    #loading-screen {
+      position: fixed; inset: 0; z-index: 50000; display: flex; justify-content: center; align-items: center;
+      background: radial-gradient(ellipse at center, #1a0a10 0%, #07040a 55%, #000 100%);
+      transition: opacity 0.9s ease;
+    }
+    #loading-screen.hide { opacity: 0; pointer-events: none; }
+    #loading-screen::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: repeating-linear-gradient(0deg, rgba(0,0,0,0.25) 0px, rgba(0,0,0,0.25) 1px, transparent 1px, transparent 3px);
+    }
+    #loading-inner { position: relative; z-index: 1; width: 520px; max-width: 88vw; text-align: center; }
+    #loading-title {
+      font: bold 76px 'Times New Roman', Georgia, serif; letter-spacing: 22px; color: #d9c7c0; margin-left: 22px;
+      text-shadow: 0 0 18px rgba(200, 40, 70, 0.55), 0 0 2px #fff; animation: titleFlicker 6s infinite;
+    }
+    @keyframes titleFlicker { 0%, 92%, 100% { opacity: 1; } 93% { opacity: 0.4; } 94% { opacity: 1; } 96% { opacity: 0.6; } }
+    #loading-sub { color: #8a6a78; font-size: 12px; letter-spacing: 6px; text-transform: uppercase; margin: 6px 0 46px; }
+    #loading-track { height: 4px; background: #1c1418; border: 1px solid #3a2630; }
+    #loading-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #6a1428, #d63a64, #ffb3c8);
+      box-shadow: 0 0 12px rgba(214, 58, 100, 0.8); transition: width 0.25s ease; }
+    #loading-row { display: flex; justify-content: space-between; margin-top: 10px; font-size: 11px; letter-spacing: 2px; color: #6a5a62; }
+    #loading-pct { color: #c99aaa; }
+    #loading-start {
+      margin-top: 44px; padding: 16px 54px; font: bold 18px 'Times New Roman', Georgia, serif; letter-spacing: 8px;
+      color: #f2dce2; background: linear-gradient(180deg, rgba(120, 18, 40, 0.85), rgba(40, 6, 14, 0.95));
+      border: 1px solid #b4405c; cursor: pointer; text-transform: uppercase; position: relative;
+      box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 0 24px rgba(180, 40, 70, 0.35), inset 0 0 18px rgba(0,0,0,0.6);
+      opacity: 0; transform: translateY(8px); transition: opacity 0.8s ease, transform 0.8s ease, box-shadow 0.3s, color 0.3s;
+      pointer-events: none;
+    }
+    #loading-start::before, #loading-start::after {
+      content: "✦"; position: absolute; top: 50%; transform: translateY(-50%); color: #b4405c; font-size: 12px;
+    }
+    #loading-start::before { left: 18px; }
+    #loading-start::after { right: 18px; }
+    #loading-start.ready { opacity: 1; transform: translateY(0); pointer-events: auto; animation: startPulse 2.4s ease-in-out infinite; }
+    #loading-start.ready:hover, #loading-start.ready:focus { color: #fff; outline: none;
+      box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 0 42px rgba(230, 60, 100, 0.75), inset 0 0 22px rgba(255, 80, 120, 0.25); }
+    @keyframes startPulse { 50% { box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 0 34px rgba(214, 58, 100, 0.6), inset 0 0 18px rgba(0,0,0,0.6); } }
+    #loading-hint { margin-top: 26px; font-size: 10px; letter-spacing: 3px; color: #4a3a42; text-transform: uppercase; }
+
+    /* ВСТУПЛЕНИЕ: start.mp4 + титры из start.txt */
+    #intro {
+      position: fixed; inset: 0; z-index: 49000; background: #000; display: none;
+      opacity: 0; transition: opacity 0.9s ease;
+    }
+    #intro.show { display: block; opacity: 1; }
+    #intro.hide { opacity: 0; pointer-events: none; }
+    #intro-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+    #intro-line {
+      position: absolute; left: 50%; bottom: 12%; transform: translate(-50%, 8px); width: 86%; text-align: center;
+      font: 28px 'Times New Roman', Georgia, serif; letter-spacing: 3px; color: #f2e6e9;
+      text-shadow: 0 0 14px rgba(0, 0, 0, 0.95), 0 0 4px #000, 0 0 22px rgba(200, 40, 70, 0.45);
+      opacity: 0; transition: opacity 0.8s ease, transform 0.8s ease; pointer-events: none;
+    }
+    #intro-line.show { opacity: 1; transform: translate(-50%, 0); }
+    #intro-skip {
+      position: absolute; right: 26px; bottom: 22px; background: rgba(10, 6, 8, 0.6); border: 1px solid #4a2a34;
+      color: #8a6a78; font: 11px 'Courier New', monospace; letter-spacing: 3px; text-transform: uppercase;
+      padding: 6px 12px; cursor: pointer;
+    }
+    #intro-skip:hover { color: #f2dce2; border-color: #b4405c; }
+
+    /* Телефон вертикально (загрузка идёт до поворота экрана): CRISTIE масштабируется по ширине экрана */
+    @media (max-width: 600px) {
+      #loading-title { font-size: 13.5vw; letter-spacing: 2.6vw; margin-left: 2.6vw; }
+      #loading-sub { font-size: 10px; letter-spacing: 3px; margin: 6px 0 32px; }
+      #loading-start { padding: 14px 40px; font-size: 16px; letter-spacing: 6px; }
+    }
+
+    /* Телефон горизонтально: экран низкий — всё компактнее */
+    @media (max-height: 500px) {
+      #loading-title { font-size: 46px; letter-spacing: 12px; margin-left: 12px; }
+      #loading-sub { margin: 4px 0 22px; font-size: 10px; }
+      #loading-start { margin-top: 20px; padding: 12px 44px; font-size: 16px; }
+      #loading-hint { margin-top: 12px; }
+      #instructions { padding: 16px 24px; }
+      #instructions h1 { font-size: 15px; margin-bottom: 8px; }
+      #instructions p { font-size: 11px; margin: 3px 0; line-height: 1.4; }
+      #intro-line { font-size: 18px; bottom: 8%; }
+      #letter-paper { padding: 22px 26px 18px; max-height: 92vh; overflow-y: auto; }
+      #item-modal-text { font-size: 15px; margin-bottom: 16px; }
+    }
+  </style>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+</head>
+<body>
+
+  <div id="canvas-container"></div>
+  <div id="vignette-overlay"></div>
+  <div id="scanlines"></div>
+  <div id="crosshair"></div>
+  
+  <div id="interact-prompt">[ E ] ДЕЙСТВИЕ</div>
+
+  <div id="hud">
+    <span id="zone-name">ЛОКАЦИЯ: СЦЕНА [5]</span>
+    <span id="flashlight-status" style="color: #666;">[F] ФОНАРЬ: ВЫКЛ</span>
+    <span id="map-hint">[M] КАРТА</span>
+  </div>
+
+  <!-- ОКНО ЧТЕНИЯ ПИСЬМА -->
+  <div id="item-modal">
+    <div id="letter-paper">
+      <div id="item-modal-title">НАЙДЕННЫЙ ПРЕДМЕТ</div>
+      <div id="item-modal-text"></div>
+      <div id="item-modal-footer">
+        <span style="font-size: 12px; color: #7a5a40; font-family: monospace;">[ E / ESC ] Закрыть</span>
+        <button id="item-close-btn">ОТЛОЖИТЬ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- КАРТА [M] -->
+  <div id="map-modal">
+    <div id="map-container">
+      <div id="map-header">
+        <div id="map-title">ПЛАН ОБЪЕКТА / СХЕМА ЛОКАЦИЙ</div>
+        <button id="map-close-btn">ЗАКРЫТЬ [M]</button>
+      </div>
+      <canvas id="mapCanvas" width="620" height="620"></canvas>
+    </div>
+  </div>
+
+  <div id="blocker">
+    <div id="instructions">
+      <h1>ВОЙТИ В ЛОКАЦИЮ</h1>
+      <p>[ Кликните для входа ]</p>
+      <p>WASD — Перемещение | Shift — Бег</p>
+      <p>Мышь — Обзор | [ F ] — Фонарик</p>
+      <p style="color: #ffea9f; font-weight: bold; margin-top: 8px;">[ E ] — Взаимодействие с предметами</p>
+      <p style="color: #5bc0be; font-weight: bold; margin-top: 4px;">[ M ] — Открыть / Закрыть карту</p>
+      <p style="color: #c9a0d8; margin-top: 12px;">Взаимодействуй с предметами — так восстанавливаются её воспоминания</p>
+      <p id="restart-memories" style="color: #6a6a74; margin-top: 10px; font-size: 11px; cursor: pointer; text-decoration: underline;">начать заново (сбросить воспоминания)</p>
+    </div>
+  </div>
+
+  <!-- ЭКРАН ЗАГРУЗКИ -->
+  <div id="loading-screen">
+    <div id="loading-inner">
+      <div id="loading-title">CRISTIE</div>
+      <div id="loading-sub">Хаос в её голове. &middot; Собери воспоминания</div>
+      <div id="loading-track"><div id="loading-fill"></div></div>
+      <div id="loading-row"><span id="loading-status">Загрузка...</span><span id="loading-pct">0%</span></div>
+      <button id="loading-start" disabled>НАЧАТЬ ИГРУ</button>
+      <div id="loading-hint">наушники и тёмная комната &mdash; рекомендуются</div>
+    </div>
+  </div>
+
+  <script src="loader.js?v=20261119b"></script>
+</body>
+</html>

@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ледяное сердце — Кровавый дворец</title>
+<!--
+  Игра внутри игры: слэшер от третьего лица (механика «Кровавого дворца»: 10 арен подряд).
+  Открывается из room_library.js (катана на полу → «Окунуться в АД») в полноэкранном iframe.
+  По окончании шлёт родителю postMessage({ type: 'blade-exit', reason, score, level }).
+-->
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #f3d6d6;
+    font-family: 'Times New Roman', Georgia, serif; user-select: none; -webkit-user-select: none;
+    touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #view { position: fixed; inset: 0; }
+  #view canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+  /* цветокоррекция и виньетка — CSS, без постобработки в WebGL (дёшево для телефона) */
+  #grade { position: fixed; inset: 0; pointer-events: none; z-index: 2;
+    background: radial-gradient(ellipse at center, transparent 45%, rgba(20,0,0,.55) 85%, rgba(0,0,0,.92) 100%); }
+  #grade::after { content: ""; position: absolute; inset: 0; opacity: .18;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.6) 0 1px, transparent 1px 3px); }
+  #flash { position: fixed; inset: 0; pointer-events: none; z-index: 3; background: #fff; opacity: 0; }
+  #demon-tint { position: fixed; inset: 0; pointer-events: none; z-index: 2; opacity: 0; transition: opacity .6s;
+    background: radial-gradient(ellipse at center, rgba(120,0,0,0) 30%, rgba(160,0,10,.45) 100%); mix-blend-mode: multiply; }
+  body.demon #demon-tint { opacity: 1; }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; display: none; }
+  body.playing #hud { display: block; }
+  #h-left { position: absolute; left: calc(18px + env(safe-area-inset-left)); top: 16px; display: flex; gap: 12px; align-items: flex-start; }
+  #portrait { width: 64px; height: 64px; border-radius: 50%; border: 2px solid #8a0f16; background: #200 center/cover;
+    box-shadow: 0 0 14px rgba(200,0,20,.6); transition: border-color .3s, box-shadow .3s; }
+  body.demon #portrait { border-color: #ff2a2a; box-shadow: 0 0 26px #ff0010; }
+  #bars { padding-top: 6px; }
+  .bar { width: 240px; height: 12px; background: rgba(10,0,0,.7); border: 1px solid #5a1016; position: relative; transform: skewX(-18deg); }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; transform-origin: left; }
+  #hp i.lag { background: #f5e1c8; }
+  #hp i.val { background: linear-gradient(90deg, #6a0008, #e0101c); }
+  #dt { margin-top: 6px; height: 7px; width: 200px; }
+  #dt i.val { background: linear-gradient(90deg, #3a0010, #ff2b5a); transform: scaleX(0); }
+  #beers { margin-top: 8px; display: flex; gap: 6px; font: bold 11px 'Courier New', monospace; letter-spacing: 1px; color: #e9c46a; align-items: center; }
+  .can { width: 16px; height: 26px; border-radius: 3px; background: linear-gradient(90deg, #1b2d52, #3c5c9a 45%, #1b2d52);
+    border-top: 3px solid #bbb; position: relative; box-shadow: 0 0 6px rgba(0,0,0,.8); }
+  .can::after { content: "9"; position: absolute; left: 0; right: 0; top: 6px; text-align: center; font: bold 10px Arial; color: #f4d03f; }
+  .can.empty { opacity: .18; filter: grayscale(1); }
+
+  #h-right { position: absolute; right: calc(18px + env(safe-area-inset-right)); top: 14px; text-align: right; }
+  #score { font-size: 30px; letter-spacing: 2px; color: #fff; text-shadow: 0 0 10px #c00, 0 2px 0 #300; }
+  #lvl { font: 12px 'Courier New', monospace; letter-spacing: 3px; color: #e6a0a0; text-transform: uppercase; margin-top: 2px; }
+  #left-enemies { font: 11px 'Courier New', monospace; letter-spacing: 2px; color: #a86a6a; margin-top: 2px; }
+
+  #style { position: absolute; right: calc(24px + env(safe-area-inset-right)); top: 32%; text-align: right; opacity: 0; transition: opacity .25s; }
+  #style.on { opacity: 1; }
+  #rank { font: italic bold 76px 'Times New Roman', serif; color: #ffefe0; line-height: 1;
+    text-shadow: 0 0 18px #f00, 3px 3px 0 #500; }
+  #rank-name { font: bold 13px 'Courier New', monospace; letter-spacing: 4px; color: #ff6b6b; }
+  #rank-bar { width: 140px; height: 4px; background: rgba(0,0,0,.6); margin: 4px 0 0 auto; }
+  #rank-bar i { display: block; height: 100%; background: #ff3030; transform-origin: right; }
+  #combo { font: bold 15px 'Courier New', monospace; color: #fff; letter-spacing: 2px; margin-top: 4px; }
+
+  #weapons { position: absolute; right: calc(18px + env(safe-area-inset-right)); bottom: 26px; display: flex; gap: 8px; }
+  .wpn { min-width: 120px; padding: 6px 10px 5px; background: rgba(12,0,2,.7); border: 1px solid #3a0a10; color: #8a5a5a;
+    font: 11px 'Courier New', monospace; letter-spacing: 1px; text-align: left; transform: skewX(-12deg); transition: all .15s; }
+  .wpn b { display: block; font: bold 14px 'Times New Roman', serif; letter-spacing: 1px; color: #b98a8a; }
+  .wpn.on { border-color: #ff3b3b; color: #ffd0d0; background: rgba(90,0,8,.75); box-shadow: 0 0 14px rgba(255,0,0,.45); }
+  .wpn.on b { color: #fff; }
+  #ammo { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 3px; font: bold 11px 'Courier New', monospace; color: #ffd0d0; }
+  #ammo.low { color: #ff5050; }
+  #ammo.rl { color: #ffb040; }
+  #ammo-bar { flex: 1; height: 3px; background: rgba(0,0,0,.6); }
+  #ammo-bar i { display: block; height: 100%; background: #ff3030; transform-origin: left; }
+  #ammo.rl #ammo-bar i { background: #ffb040; }
+
+  #center-msg { position: fixed; left: 0; right: 0; top: 30%; text-align: center; z-index: 6; pointer-events: none; opacity: 0; transition: opacity .5s; }
+  #center-msg.on { opacity: 1; }
+  #cm-small { font: 13px 'Courier New', monospace; letter-spacing: 8px; color: #ff8a8a; text-transform: uppercase; }
+  #cm-big { font: bold 64px 'Times New Roman', serif; letter-spacing: 10px; color: #fff; text-shadow: 0 0 24px #f00, 0 0 4px #fff; }
+  #cm-sub { font: italic 18px 'Times New Roman', serif; letter-spacing: 3px; color: #e8b0b0; margin-top: 4px; }
+
+  #boss { position: fixed; left: 50%; bottom: 70px; width: min(560px, 70vw); transform: translateX(-50%); z-index: 5; display: none; pointer-events: none; }
+  #boss-name { font: bold 14px 'Times New Roman', serif; letter-spacing: 6px; color: #ffcfcf; text-align: center; margin-bottom: 4px; text-shadow: 0 0 8px #f00; }
+  #boss .bar { width: 100%; height: 9px; transform: none; }
+  #boss .bar i.val { background: linear-gradient(90deg, #4a0000, #ff1a1a); }
+
+  #lock { position: fixed; left: 0; top: 0; width: 42px; height: 42px; margin: -21px 0 0 -21px; z-index: 4; pointer-events: none; display: none;
+    border: 2px solid rgba(255,60,60,.9); transform: rotate(45deg); box-shadow: 0 0 10px #f00; }
+
+  #hint { position: fixed; left: 50%; bottom: 4px; transform: translateX(-50%); z-index: 5; font: 10px 'Courier New', monospace;
+    letter-spacing: 2px; color: rgba(255,190,190,.55); pointer-events: none; white-space: nowrap; display: none; }
+  body.playing.desktop #hint { display: block; }
+
+  /* ---------- экраны ---------- */
+  .screen { position: fixed; inset: 0; z-index: 30; display: none; justify-content: center; align-items: center; flex-direction: column;
+    background: radial-gradient(ellipse at center, rgba(60,0,6,.82), rgba(0,0,0,.96)); text-align: center; padding: 16px; }
+  .screen.on { display: flex; }
+  .screen h1 { margin: 0; font: bold 54px 'Times New Roman', serif; letter-spacing: 12px; color: #fff; text-shadow: 0 0 26px #f00, 0 0 3px #fff; }
+  .screen h2 { margin: 6px 0 18px; font: italic 18px 'Times New Roman', serif; letter-spacing: 4px; color: #d88; font-weight: normal; }
+  .screen p { margin: 4px 0; font: 13px 'Courier New', monospace; color: #c9a0a0; letter-spacing: 1px; line-height: 1.5; }
+  .btn { margin: 10px 6px 0; padding: 13px 38px; font: bold 17px 'Times New Roman', serif; letter-spacing: 6px; color: #fde; cursor: pointer;
+    background: linear-gradient(180deg, rgba(150,10,30,.9), rgba(40,0,8,.95)); border: 1px solid #ff4a5a; text-transform: uppercase;
+    box-shadow: 0 0 24px rgba(255,0,30,.35); }
+  .btn:hover, .btn:focus { color: #fff; box-shadow: 0 0 40px rgba(255,30,60,.8); outline: none; }
+  .btn.ghost { background: rgba(20,0,4,.7); border-color: #6a2030; font-size: 13px; padding: 9px 22px; letter-spacing: 3px; }
+  #title { background: #000; }
+  #title-art { position: absolute; inset: 0; background: url(img/hero.jpg) right center / contain no-repeat; opacity: .55;
+    -webkit-mask-image: linear-gradient(90deg, transparent 20%, #000 70%); mask-image: linear-gradient(90deg, transparent 20%, #000 70%); }
+  #title > div:not(#title-art) { position: relative; }
+  .ctl { display: grid; grid-template-columns: auto auto; gap: 3px 18px; margin: 14px auto 6px; text-align: left; font: 12px 'Courier New', monospace; color: #c9a0a0; }
+  .ctl b { color: #ffb3b3; font-weight: normal; }
+  #loading-txt { font: 12px 'Courier New', monospace; letter-spacing: 3px; color: #a66; margin-top: 12px; }
+  #final-score { font: bold 40px 'Times New Roman', serif; color: #fff; letter-spacing: 4px; text-shadow: 0 0 16px #f00; margin: 6px 0 2px; }
+
+  /* вспышка-«кат-ин» при превращении в демона */
+  #cutin { position: fixed; left: 0; right: 0; top: 50%; height: 34vh; margin-top: -17vh; z-index: 8; pointer-events: none; display: none;
+    background: url(img/demon.jpg) center 38% / cover no-repeat; border-top: 3px solid #f00; border-bottom: 3px solid #f00;
+    box-shadow: 0 0 60px #f00; clip-path: polygon(0 12%, 100% 0, 100% 88%, 0 100%); }
+  #cutin.on { display: block; animation: cutin 1.1s ease forwards; }
+  @keyframes cutin { 0% { transform: translateX(-100%) scaleY(.4); opacity: 0; } 18% { transform: translateX(0) scaleY(1); opacity: 1; }
+    75% { transform: translateX(3%) scaleY(1); opacity: 1; } 100% { transform: translateX(110%) scaleY(.6); opacity: 0; } }
+  #cutin span { position: absolute; left: 6%; bottom: 10%; font: italic bold 46px 'Times New Roman', serif; color: #fff; letter-spacing: 8px; text-shadow: 0 0 20px #f00, 3px 3px 0 #000; }
+
+  /* «глаза»: веки для входа/выхода */
+  .lid { position: fixed; left: -10%; width: 120%; height: 52%; background: #000; z-index: 40; pointer-events: none; transition: transform 1s cubic-bezier(.6,0,.3,1); }
+  #lid-top { top: 0; border-radius: 0 0 50% 50% / 0 0 30% 30%; transform: translateY(0); }
+  #lid-bot { bottom: 0; border-radius: 50% 50% 0 0 / 30% 30% 0 0; transform: translateY(0); }
+  body.eyes-open #lid-top { transform: translateY(-105%); }
+  body.eyes-open #lid-bot { transform: translateY(105%); }
+
+  /* ---------- сенсорное управление ---------- */
+  #touch { position: fixed; inset: 0; z-index: 10; display: none; pointer-events: none; }
+  body.playing.mobile #touch { display: block; }
+  #stick { position: absolute; left: calc(26px + env(safe-area-inset-left)); bottom: 26px; width: 136px; height: 136px; border-radius: 50%;
+    border: 2px solid rgba(255,80,80,.35); background: rgba(40,0,0,.25); pointer-events: auto; }
+  #stick i { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
+    background: rgba(255,60,60,.4); border: 2px solid rgba(255,140,140,.6); }
+  .tb { position: absolute; border-radius: 50%; pointer-events: auto; display: flex; align-items: center; justify-content: center; flex-direction: column;
+    background: rgba(50,0,6,.5); border: 2px solid rgba(255,70,80,.55); color: #ffd6d6; font: bold 11px 'Courier New', monospace; letter-spacing: 1px; text-align: center; }
+  .tb small { font-size: 8px; opacity: .7; }
+  .tb.down { background: rgba(200,20,40,.65); transform: scale(.94); }
+  #t-atk { right: calc(92px + env(safe-area-inset-right)); bottom: 30px; width: 84px; height: 84px; font-size: 13px; }
+  #t-spc { right: calc(18px + env(safe-area-inset-right)); bottom: 108px; width: 64px; height: 64px; }
+  #t-jmp { right: calc(18px + env(safe-area-inset-right)); bottom: 26px; width: 64px; height: 64px; }
+  #t-dsh { right: calc(186px + env(safe-area-inset-right)); bottom: 22px; width: 60px; height: 60px; }
+  #t-wpn { right: calc(100px + env(safe-area-inset-right)); bottom: 128px; width: 56px; height: 56px; font-size: 9px; }
+  #t-lock { right: calc(170px + env(safe-area-inset-right)); bottom: 96px; width: 48px; height: 48px; font-size: 9px; }
+  #t-beer { left: calc(176px + env(safe-area-inset-left)); bottom: 34px; width: 54px; height: 54px; font-size: 9px; color: #f4d03f; border-color: #4a6ab0; background: rgba(20,30,70,.55); }
+  #t-pause { right: calc(14px + env(safe-area-inset-right)); top: 96px; width: 40px; height: 40px; font-size: 14px; }
+  body.mobile #weapons { bottom: auto; top: 100px; right: auto; left: calc(18px + env(safe-area-inset-left)); transform: scale(.72); transform-origin: left top; }
+  body.mobile #style { top: 140px; transform: scale(.7); transform-origin: right top; }
+
+  @media (max-height: 500px) {
+    #cm-big { font-size: 40px; letter-spacing: 6px; }
+    .screen h1 { font-size: 34px; letter-spacing: 6px; }
+    .screen h2 { margin-bottom: 8px; font-size: 14px; }
+    .bar { width: 170px; } #dt { width: 140px; }
+    #portrait { width: 48px; height: 48px; }
+    #score { font-size: 22px; }
+    .ctl { display: none; }
+  }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+<div id="view"></div>
+<div id="grade"></div>
+<div id="demon-tint"></div>
+<div id="flash"></div>
+
+<div id="hud">
+  <div id="h-left">
+    <div id="portrait" style="background-image:url(img/hero.jpg)"></div>
+    <div id="bars">
+      <div class="bar" id="hp"><i class="lag"></i><i class="val"></i></div>
+      <div class="bar" id="dt"><i class="val"></i></div>
+      <div id="beers"><div class="can"></div><div class="can"></div><span>БАЛТИКА 9 [Q]</span></div>
+    </div>
+  </div>
+  <div id="h-right">
+    <div id="score">0</div>
+    <div id="lvl">УРОВЕНЬ 1 / 10</div>
+    <div id="left-enemies"></div>
+  </div>
+  <div id="style"><div id="rank">D</div><div id="rank-name">DISMAL</div><div id="rank-bar"><i></i></div><div id="combo"></div></div>
+  <div id="weapons">
+    <div class="wpn on" data-w="0">[1] КАТАНА<b>Ледяное сердце</b></div>
+    <div class="wpn" data-w="1">[2] ПИСТОЛЕТЫ<b>Кристина и Алиса</b><div id="ammo"><span>24</span><div id="ammo-bar"><i></i></div></div></div>
+    <div class="wpn" data-w="2">[3] ДРОБОВИК<b>Дукалис</b></div>
+  </div>
+  <div id="hint">ЛКМ удар · ПКМ особый · SPACE прыжок · SHIFT рывок · 1-2-3 / колесо оружие · TAB цель · Q балтика · ESC пауза</div>
+</div>
+<div id="boss"><div id="boss-name"></div><div class="bar"><i class="lag" style="background:#f5e1c8"></i><i class="val"></i></div></div>
+<div id="lock"></div>
+<div id="center-msg"><div id="cm-small"></div><div id="cm-big"></div><div id="cm-sub"></div></div>
+<div id="cutin"><span>ДЕМОН</span></div>
+
+<div id="touch">
+  <div id="stick"><i></i></div>
+  <div class="tb" id="t-atk" data-act="atk">УДАР</div>
+  <div class="tb" id="t-spc" data-act="spc">ОСОБЫЙ</div>
+  <div class="tb" id="t-jmp" data-act="jmp">ПРЫЖОК</div>
+  <div class="tb" id="t-dsh" data-act="dsh">РЫВОК</div>
+  <div class="tb" id="t-wpn" data-act="wpn">ОРУЖИЕ</div>
+  <div class="tb" id="t-lock" data-act="lock">ЦЕЛЬ</div>
+  <div class="tb" id="t-beer" data-act="beer">БАЛТИКА<small>×2</small></div>
+  <div class="tb" id="t-pause" data-act="pause">II</div>
+</div>
+
+<div class="screen on" id="title">
+  <div id="title-art"></div>
+  <div>
+    <h1>ЛЕДЯНОЕ СЕРДЦЕ</h1>
+    <h2>кровавый дворец · десять кругов</h2>
+    <div class="ctl" id="ctl-desktop">
+      <b>WASD</b><span>движение</span>
+      <b>Мышь</b><span>камера</span>
+      <b>ЛКМ / J</b><span>удар выбранным оружием</span>
+      <b>ПКМ / K</b><span>особый приём (взлёт, жало, шквал, залп)</span>
+      <b>Вперёд + ПКМ</b><span>«Жало» — выпад катаной</span>
+      <b>SPACE</b><span>прыжок (двойной)</span>
+      <b>SHIFT / L</b><span>рывок-уклонение</span>
+      <b>1 2 3 / колесо</b><span>катана · пистолеты · дробовик</span>
+      <b>TAB / СКМ</b><span>захват цели</span>
+      <b>Q</b><span>выпить «Балтику 9» — лечение и форма демона</span>
+    </div>
+    <button class="btn" id="btn-start">ОКУНУТЬСЯ</button>
+    <div><button class="btn ghost" id="btn-leave">ОТКРЫТЬ ГЛАЗА</button></div>
+    <div id="loading-txt"></div>
+  </div>
+</div>
+
+<div class="screen" id="pause">
+  <h1>ПАУЗА</h1>
+  <h2>ад подождёт</h2>
+  <button class="btn" id="btn-resume">ПРОДОЛЖИТЬ</button>
+  <div><button class="btn ghost" id="btn-quit">ОТКРЫТЬ ГЛАЗА (ВЫЙТИ)</button></div>
+</div>
+
+<div class="screen" id="end">
+  <h1 id="end-title">ТЫ ПАЛА</h1>
+  <h2 id="end-sub"></h2>
+  <div id="final-score">0</div>
+  <p id="end-best"></p>
+  <button class="btn" id="btn-end">ОТКРЫТЬ ГЛАЗА</button>
+</div>
+
+<div class="lid" id="lid-top"></div>
+<div class="lid" id="lid-bot"></div>
+
+<script src="js/core.js?v=20261120d"></script>
+<script src="js/fx.js?v=20261119b"></script>
+<script src="js/world.js?v=20261119b"></script>
+<script src="js/hero.js?v=20261120d"></script>
+<script src="js/enemies.js?v=20261119b"></script>
+<script src="js/game.js?v=20261120d"></script>
+</body>
+</html>

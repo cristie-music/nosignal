@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Windows 95 — v86 WASM Emulator</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #008080;
+      font-family: 'MS Sans Serif', Tahoma, monospace;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      user-select: none;
+    }
+
+    #monitor-case {
+      background: #c0c0c0;
+      border: 6px solid #dfdfdf;
+      border-right-color: #808080;
+      border-bottom-color: #808080;
+      box-shadow: 0 0 45px rgba(0, 0, 0, 0.9);
+      padding: 10px;
+      border-radius: 4px;
+    }
+
+    #window-header {
+      background: #000080;
+      color: #ffffff;
+      padding: 4px 8px;
+      font-weight: bold;
+      font-size: 13px;
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    #screen_wrapper {
+      position: relative;
+      width: 640px;
+      height: 480px;
+      background: #000;
+      cursor: pointer;
+    }
+
+    #screen_container {
+      width: 640px;
+      height: 480px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #screen_container > div {
+      white-space: pre;
+      font: 14px monospace;
+      line-height: 14px;
+      color: #fff;
+    }
+
+    #screen_container > canvas {
+      display: none;
+      width: 640px !important;
+      height: 480px !important;
+      image-rendering: pixelated;
+    }
+
+    #status-bar {
+      margin-top: 8px;
+      font-size: 11px;
+      color: #222;
+      text-align: center;
+    }
+
+    #loader-overlay {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0, 0, 0, 0.92);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      color: #fff;
+      font-family: monospace;
+      z-index: 1000;
+      cursor: default;
+    }
+
+    #progress-track {
+      width: 320px;
+      height: 18px;
+      background: #222;
+      border: 2px solid #888;
+      margin-top: 12px;
+    }
+
+    #progress-fill {
+      width: 0%;
+      height: 100%;
+      background: #000080;
+      transition: width 0.08s linear;
+    }
+
+    #error-log {
+      color: #ff6b6b;
+      margin-top: 12px;
+      max-width: 580px;
+      font-size: 12px;
+      text-align: center;
+      line-height: 1.4;
+    }
+  </style>
+
+  <script src="libv86.js"></script>
+</head>
+<body>
+
+  <div id="monitor-case">
+    <div id="window-header">
+      <span>COMPAQ DeskPro 386 — Windows 95</span>
+      <span id="lock-indicator" style="font-size: 11px; color: #ffd166;">[ Кликните для захвата мыши ]</span>
+    </div>
+
+    <div id="screen_wrapper">
+      <div id="screen_container">
+        <div style="white-space: pre; font: 14px monospace; line-height: 14px"></div>
+        <canvas style="display: none"></canvas>
+      </div>
+
+      <div id="loader-overlay">
+        <div id="loader-status">Загрузка WIN95.img в память...</div>
+        <div id="progress-track">
+          <div id="progress-fill"></div>
+        </div>
+        <div id="loader-percent" style="margin-top: 6px; font-size: 12px; color: #ffd166;">0%</div>
+        <div id="error-log"></div>
+      </div>
+    </div>
+
+    <div id="status-bar">
+      Нажмите [ ESC ], чтобы освободить курсор мыши обратно в браузер.
+    </div>
+  </div>
+
+  <script>
+    // Образ диска лежит частями (лимит GitHub - 100 МБ на файл): <образ>.json - список
+    // частей, <образ>.partNN.bin - сами части. Они по очереди скачиваются сразу на своё
+    // место в одном буфере, и эмулятор получает цельный образ. Нарезка: split_img.py
+    const PART_ATTEMPTS = 3;
+
+    async function readDiskImage(name) {
+      const listResponse = await fetch(name + '.json', { cache: 'no-cache' });
+      if (!listResponse.ok) {
+        throw new Error(`HTTP ${listResponse.status} при чтении ${name}.json`);
+      }
+      const { size: total, parts } = await listResponse.json();
+      const image = new Uint8Array(total);
+
+      const statusEl = document.getElementById('loader-status');
+      const fillEl = document.getElementById('progress-fill');
+      const percentEl = document.getElementById('loader-percent');
+
+      const showProgress = (loaded) => {
+        const percent = Math.floor((loaded / total) * 100);
+        fillEl.style.width = percent + '%';
+        percentEl.textContent = `${percent}% (${(loaded / 1048576).toFixed(1)} МБ / ${(total / 1048576).toFixed(1)} МБ)`;
+      };
+
+      let start = 0;
+      for (let i = 0; i < parts.length; i++) {
+        statusEl.textContent = `Загрузка ${name} в память: часть ${i + 1} из ${parts.length}...`;
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await readPart(parts[i], image, start, showProgress);
+            break;
+          } catch (err) {
+            // Обрыв связи: перекачиваем только эту часть, а не весь образ
+            if (attempt >= PART_ATTEMPTS) throw err;
+            console.warn(`${err.message} - повтор ${attempt}`);
+            await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+          }
+        }
+        start += parts[i].size;
+      }
+
+      statusEl.textContent = 'Инициализация оборудования SeaBIOS...';
+      return image.buffer;
+    }
+
+    async function readPart(part, image, start, showProgress) {
+      const response = await fetch(part.file);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} при чтении ${part.file}`);
+      }
+      const reader = response.body.getReader();
+      let loaded = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (loaded + value.length > part.size) {
+          reader.cancel();
+          throw new Error(`${part.file}: размер больше ожидаемого`);
+        }
+        image.set(value, start + loaded);
+        loaded += value.length;
+        showProgress(start + loaded);
+      }
+      if (loaded !== part.size) {
+        throw new Error(`${part.file}: получено ${loaded} байт из ${part.size}`);
+      }
+    }
+
+    window.addEventListener('load', async () => {
+      const errorLog = document.getElementById('error-log');
+      const overlay = document.getElementById('loader-overlay');
+      const screenWrapper = document.getElementById('screen_wrapper');
+      const lockIndicator = document.getElementById('lock-indicator');
+
+      try {
+        if (location.protocol === 'file:') {
+          throw new Error('страница открыта как файл (file://). Запустите test.bat - он сам откроет нужную ссылку http://localhost:...');
+        }
+        const V86Constructor = window.V86Starter || window.V86;
+        if (typeof V86Constructor !== 'function') {
+          throw new Error('Класс V86Starter не найден.');
+        }
+
+        const imgName = new URLSearchParams(location.search).get('img') || 'WIN95.img';
+        document.getElementById('loader-status').textContent = 'Загрузка ' + imgName + ' в память...';
+        const diskBuffer = await readDiskImage(imgName);
+        overlay.style.display = 'none';
+
+        const emulator = new V86Constructor({
+          wasm_path: 'v86.wasm',
+          memory_size: 64 * 1024 * 1024,      // 64 MB RAM
+          vga_memory_size: 8 * 1024 * 1024,  // 8 MB VGA
+          screen_container: document.getElementById('screen_container'),
+          bios: { url: 'seabios.bin' },
+          vga_bios: { url: 'vgabios.bin' },
+          hda: { buffer: diskBuffer },
+          // Текстовый режим рисуется настоящим VGA-шрифтом - видны шрифты, которые грузят
+          // программы (кириллица в Cristie AI). ?gtext=0 - старый HTML-текст с таблицей
+          // CP437 (его использует emu.py: оттуда читается текст экрана DOS).
+          screen: { use_graphical_text: new URLSearchParams(location.search).get('gtext') !== '0' },
+          autostart: true
+        });
+        // Обход бага v86 в режиме use_graphical_text: когда Windows возвращается из
+        // полноэкранной DOS-программы, v86 на миг видит "текстовый режим 80x480" и
+        // растягивает холст до 640x7680 (рабочий стол сжат в полоску). Таких текстовых
+        // режимов не бывает - игнорируем размеры больше 132x60.
+        const sa = emulator.screen_adapter;
+        if (sa && typeof sa.set_size_text === 'function') {
+          const origSetSizeText = sa.set_size_text.bind(sa);
+          sa.set_size_text = (cols, rows) => {
+            if (cols > 0 && cols <= 132 && rows > 0 && rows <= 60) origSetSizeText(cols, rows);
+          };
+        }
+        // Доступ для игры (комната [17]): пауза эмулятора, когда игрок встаёт из-за компьютера
+        window.emulator = emulator;
+
+        // Захват мыши при клике по экрану
+        screenWrapper.addEventListener('click', () => {
+          if (document.pointerLockElement !== screenWrapper) {
+            screenWrapper.requestPointerLock();
+          }
+        });
+
+        document.addEventListener('pointerlockchange', () => {
+          if (document.pointerLockElement === screenWrapper) {
+            lockIndicator.textContent = '[ Мышь захвачена — ESC для выхода ]';
+            lockIndicator.style.color = '#70ff70';
+          } else {
+            lockIndicator.textContent = '[ Кликните для захвата мыши ]';
+            lockIndicator.style.color = '#ffd166';
+          }
+        });
+
+      } catch (err) {
+        console.error(err);
+        errorLog.textContent = `Ошибка: ${err.message}`;
+      }
+    });
+  </script>
+</body>
+</html>
